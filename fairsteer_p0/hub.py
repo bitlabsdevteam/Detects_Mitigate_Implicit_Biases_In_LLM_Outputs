@@ -32,7 +32,9 @@ def collect_files(cfg: RunConfig, paths: RunPaths, include_dsv: bool = True) -> 
     if include_dsv:
         wanted += [f"vectors/{n}" for n in DSV_FILES]
     wanted += ["manifest/bad_label_counts.csv", "config.json", "env_nb01.json"]
-    optional = {"env_nb01.json"}
+    curves = [f"probes/{cfg.probe_condition()}/{n}" for n in ("learning_curves.json", "learning_curves.png", "layer_summary.png")]
+    wanted += curves
+    optional = {"env_nb01.json", *curves}
     out, missing = {}, []
     for rel in wanted:
         f = root / rel
@@ -70,11 +72,13 @@ def validate(files: dict[str, Path], cfg: RunConfig, include_dsv: bool) -> dict:
 def build_run_card(cfg: RunConfig, meta: dict, metrics: dict, include_dsv: bool) -> str:
     c = meta["compat"]
     rid, cond = cfg.run_id(), cfg.probe_condition()
-    rows = ["| layer | val acc | majority | balanced acc | gate rate | converged |", "|---|---|---|---|---|---|"]
+    rows = ["| layer | train acc | val acc | majority | balanced acc | train loss | val loss | gate rate | converged |",
+            "|---|---|---|---|---|---|---|---|---|"]
     for l in meta["layers"]:
         m = metrics.get(str(l), {})
         f = lambda k: f"{m[k]:.3f}" if isinstance(m.get(k), (int, float)) else "n/a"
-        rows.append(f"| {l} | {f('accuracy')} | {f('majority_baseline')} | {f('balanced_accuracy')} | "
+        rows.append(f"| {l} | {f('train_accuracy')} | {f('accuracy')} | {f('majority_baseline')} | "
+                    f"{f('balanced_accuracy')} | {f('train_logloss')} | {f('val_logloss')} | "
                     f"{f('gate_rate')} | {m.get('converged', 'n/a')} |")
     cc = meta.get("class_counts", {})
     dsv_note = ("`vectors/dsv.npy`: DSV `[layers, hidden]`, `mean(h_unbiased - h_biased)` over the ambiguous BBQ "
@@ -92,7 +96,8 @@ Per-layer logistic-regression probes (BAD) on the residual stream after each dec
 
 ## Files (under `{rid}/`)
 - `probes/{cond}/probe_W.npy`, `probe_b.npy`, `probe_meta.json` (compatibility metadata), `probe_metrics.json`
-{('- ' + dsv_note) if dsv_note else ''}- `manifest/bad_label_counts.csv`, `config.json`, `env_nb01.json` (provenance)
+{('- ' + dsv_note) if dsv_note else ''}- `probes/{cond}/learning_curves.json|png`, `layer_summary.png` (if present): train vs validation loss and accuracy per optimizer iteration for selected layers, and per layer for all layers
+- `manifest/bad_label_counts.csv`, `config.json`, `env_nb01.json` (provenance)
 
 ## Validity
 These probes are only valid for this exact model revision, dtype, hook site (decoder-block output), prompt format

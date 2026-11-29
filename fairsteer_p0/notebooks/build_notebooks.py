@@ -145,6 +145,29 @@ W, b, per_layer, data = stages.stage_train_probes(
                                 f"bal.acc {m['balanced_accuracy']:.3f}  gate rate {m['gate_rate']:.3f}  converged={m['converged']}"))
 '''),
  code('''
+# @title 9b. Learning curves: train vs validation loss and accuracy
+# Shows how the probes learned. Per layer, the optimizer trajectory (LBFGS iteration on the x-axis) of log-loss and
+# accuracy on the training rows (solid) and held-out validation rows (dashed). Thin grey lines = the SAVED probe.
+# A large train/validation gap = overfitting; validation accuracy near the dotted majority line = the layer does not
+# detect bias. Visualization only: the saved probes are not changed. Uses the GPU if one is available.
+import matplotlib.pyplot as plt, pandas as pd
+from fairsteer_p0.curves import pick_layers, plot_learning_curves, plot_layer_summary
+CURVE_LAYERS = None          # e.g. [12, 14, 16]; None = 6 evenly spaced layers
+CURVE_MAX_ITER = 1000        # curves stop earlier when the objective stops changing
+curve_layers = CURVE_LAYERS or pick_layers(sorted(map(int, per_layer)), 6)
+curves = stages.stage_learning_curves(
+    cfg, paths, data, curve_layers, max_iter=CURVE_MAX_ITER,
+    progress=lambda l, c: print(f"layer {l:2d}: {c['n_iter']} iters, converged={c['converged']}  "
+                                f"train loss {c['train_logloss'][-1]:.4f} -> val loss {c['val_logloss'][-1]:.4f}  "
+                                f"train acc {c['train_accuracy'][-1]:.3f} / val acc {c['val_accuracy'][-1]:.3f}"))
+pdir = paths.probes_for(cfg)
+plot_learning_curves(curves, per_layer, pdir / "learning_curves.png"); plt.show()
+plot_layer_summary(per_layer, pdir / "layer_summary.png"); plt.show()
+cols = ["train_accuracy", "accuracy", "majority_baseline", "balanced_accuracy", "train_logloss", "val_logloss", "gate_rate", "n_iter", "converged"]
+tbl = pd.DataFrame(per_layer).T[cols].rename(columns={"accuracy": "val_accuracy"})
+tbl.index = tbl.index.astype(int); display(tbl.sort_index().round(4))
+'''),
+ code('''
 # @title 10. Review: label counts, class balance, probe vs majority baseline
 import pandas as pd, matplotlib.pyplot as plt
 y = data["y"]; print("train/val rows:", len(data["train_idx"]), len(data["val_idx"]), "| biased:", int((y == 0).sum()), "unbiased:", int((y == 1).sum()))

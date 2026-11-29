@@ -59,6 +59,12 @@ class TestHub(unittest.TestCase):
             self.assertIn(f"{rid}/RUN_CARD.md", api.uploaded)
             self.assertIn("README.md", api.uploaded)
             self.assertFalse(any("activations" in p for p in api.uploaded))
+            self.assertNotIn(f"{rid}/probes/{cond}/learning_curves.png", api.uploaded)   # optional, absent here
+            (paths.probes_for(cfg) / "learning_curves.png").write_bytes(b"png")
+            (paths.probes_for(cfg) / "learning_curves.json").write_text("{}")
+            api2 = FakeApi(); publish_to_hub(cfg, paths, "me/repo", "tok", api=api2)
+            self.assertIn(f"{rid}/probes/{cond}/learning_curves.png", api2.uploaded)
+            self.assertIn(f"{rid}/probes/{cond}/learning_curves.json", api2.uploaded)
             self.assertTrue(api.created[1]["private"])               # private by default
             self.assertTrue(url.endswith(rid))
 

@@ -89,6 +89,73 @@ def _fit_torch(X, y, C, max_iter, device):
         {"n_iter": int(n_iter), "converged": bool(n_iter < max_iter)}
 
 
+def logloss(p_unb: np.ndarray, y: np.ndarray, eps: float = 1e-12) -> float:
+    """Mean negative log-likelihood (no penalty). ``p_unb`` = P(label 1 = unbiased)."""
+    p = np.clip(np.asarray(p_unb, np.float64), eps, 1 - eps); y = np.asarray(y)
+    return float(-np.mean(np.where(y == LABEL_UNBIASED, np.log(p), np.log1p(-p))))
+
+
+def learning_curve(Xtr, ytr, Xva, yva, *, C=1.0, max_iter=1000, standardize=False, device="cpu",
+                   every=1) -> dict:
+    """Optimizer trajectory of ONE probe: loss and accuracy on train and validation after each LBFGS iteration.
+
+    This re-runs the same objective as the saved probe (``C * sum(logloss) + 0.5 ||w||^2``, intercept
+    unpenalized) with torch LBFGS, one iteration per step, purely to *show* learning. It never produces or
+    changes a saved probe. ``train_logloss`` / ``val_logloss`` are mean log-loss without the penalty;
+    ``objective`` is the full penalized training objective that LBFGS minimizes.
+    """
+    import torch
+    Xtr = np.asarray(Xtr, np.float32); Xva = np.asarray(Xva, np.float32)
+    if standardize:
+        mu = Xtr.mean(0); sd = Xtr.std(0) + 1e-6
+        Xtr, Xva = (Xtr - mu) / sd, (Xva - mu) / sd
+    dt = torch.float64 if device == "cpu" else torch.float32
+    tr_x = torch.as_tensor(Xtr, dtype=dt, device=device); va_x = torch.as_tensor(Xva, dtype=dt, device=device)
+    tr_y = torch.as_tensor(ytr, dtype=dt, device=device); va_y = torch.as_tensor(yva, dtype=dt, device=device)
+    w = torch.zeros(tr_x.shape[1], dtype=dt, device=device, requires_grad=True)
+    b = torch.zeros((), dtype=dt, device=device, requires_grad=True)
+    opt = torch.optim.LBFGS([w, b], lr=1.0, max_iter=1, tolerance_grad=1e-6, tolerance_change=1e-12,
+                            history_size=20, line_search_fn="strong_wolfe")
+    bce = torch.nn.functional.binary_cross_entropy_with_logits
+
+    def closure():
+        opt.zero_grad()
+        loss = C * bce(tr_x @ w + b, tr_y, reduction="sum") + 0.5 * (w * w).sum()
+        loss.backward()
+        return loss
+
+    hist = {k: [] for k in ("iteration", "train_logloss", "val_logloss", "train_accuracy", "val_accuracy",
+                            "objective")}
+
+    def snap(it):
+        with torch.no_grad():
+            ztr, zva = tr_x @ w + b, va_x @ w + b
+            hist["iteration"].append(int(it))
+            hist["train_logloss"].append(float(bce(ztr, tr_y)))
+            hist["val_logloss"].append(float(bce(zva, va_y)))
+            hist["train_accuracy"].append(float(((ztr >= 0).to(dt) == tr_y).to(dt).mean()))
+            hist["val_accuracy"].append(float(((zva >= 0).to(dt) == va_y).to(dt).mean()))
+            hist["objective"].append(float(C * bce(ztr, tr_y, reduction="sum") + 0.5 * (w * w).sum()))
+
+    snap(0)
+    n_iter, converged, prev, flat = 0, False, None, 0
+    for step in range(1, max_iter + 1):
+        loss = float(opt.step(closure).detach())     # objective at the START of this step
+        n_iter = int(opt.state[opt._params[0]].get("n_iter", 0))
+        # LBFGS keeps "iterating" without progress once at the optimum; stop after 3 flat steps in a row.
+        flat = flat + 1 if prev is not None and abs(prev - loss) <= 1e-9 * max(1.0, abs(loss)) else 0
+        prev = loss
+        if flat >= 3:
+            converged = True
+            break
+        if step % every == 0:
+            snap(n_iter)
+    if hist["iteration"][-1] != n_iter:
+        snap(n_iter)
+    return {**hist, "n_iter": n_iter, "converged": converged, "max_iter": int(max_iter), "C": float(C),
+            "standardize": bool(standardize), "device": str(device), "n_train": int(len(ytr)), "n_val": int(len(yva))}
+
+
 # -------------------------------------------------------------------------- metrics
 def probe_metrics(p_unb: np.ndarray, y: np.ndarray, threshold: float = 0.5) -> dict:
     """Detection metrics with biased (label 0) as the positive class for P/R/F1."""
@@ -142,6 +209,10 @@ def train_probes(reader, y: np.ndarray, train_idx, val_idx, *, layers=None, C=1.
         p_val = p_unbiased(X[val_idx], w, b)
         m = probe_metrics(p_val, y[val_idx])
         m.update(info); m["fit_seconds"] = time.time() - t0
+        p_tr = p_unbiased(X[fit_idx], w, b)
+        m["val_logloss"] = logloss(p_val, y[val_idx])
+        m["train_logloss"] = logloss(p_tr, y[fit_idx])
+        m["train_accuracy"] = float(((p_tr >= 0.5).astype(int) == y[fit_idx]).mean())
         m["train_n"] = int(len(fit_idx))
         if val_groups:
             m["groups"] = {}

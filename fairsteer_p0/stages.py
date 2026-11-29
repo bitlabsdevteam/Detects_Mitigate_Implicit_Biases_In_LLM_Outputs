@@ -136,6 +136,30 @@ def stage_train_probes(cfg, paths: RunPaths, ps: PartitionSet, num_layers: int, 
     return W, b, per_layer, data
 
 
+def stage_learning_curves(cfg, paths: RunPaths, data: dict, layers: list[int], max_iter: int = 1000,
+                          every: int = 1, progress=None) -> dict:
+    """Optimizer trajectories (train/validation loss + accuracy per LBFGS iteration) for the chosen layers.
+
+    Uses the same rows the saved probes were fit on (undersampled if ``probe_balance`` says so) and the same
+    validation rows. Visualization only: it does not touch the saved probes.
+    """
+    import torch
+    y, tr, va = data["y"], np.asarray(data["train_idx"]), np.asarray(data["val_idx"])
+    fit = bad_mod.undersample_indices(y, tr, cfg.seed) if cfg.probe_balance == "undersample" else tr
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    out = {}
+    for l in layers:
+        X = data["reader"].layer(l)
+        out[str(l)] = bad_mod.learning_curve(X[fit], y[fit], X[va], y[va], C=cfg.probe_C, max_iter=max_iter,
+                                             standardize=cfg.probe_standardize, device=device, every=every)
+        if progress:
+            progress(l, out[str(l)])
+    write_json(paths.probes_for(cfg) / "learning_curves.json",
+               {"note": "visualization of the optimizer trajectory; the saved probes come from probe_W.npy/probe_b.npy",
+                "probe_condition": cfg.probe_condition(), "curves": out})
+    return out
+
+
 # ------------------------------------------------------------------ notebook 02
 def stage_selection(lm, cfg, paths: RunPaths, ps: PartitionSet, progress=None) -> dict:
     from .selection import (choose_layer, diagnostics_at, freeze_config, mmlu_gate_rates,

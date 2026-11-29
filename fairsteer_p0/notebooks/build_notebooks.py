@@ -232,6 +232,52 @@ print("Report:", paths.final / "report.md")
 '''),
 ]
 
+NB1.append(code('''
+# @title 11. Save the trained BAD probes (+ DSV) to the Hugging Face Hub
+# Set HF_REPO_ID to publish, e.g. "your-username/fairsteer-llama3-8b-bad". Leave it empty to skip.
+# Needs a token with WRITE access: add a Colab secret HF_WRITE_TOKEN (falls back to HF_TOKEN, which must then be write-enabled).
+# The repo is created PRIVATE unless HF_PRIVATE = False. An existing repo keeps its current visibility.
+# Uploads only the small final artifacts under {run_id}/ (never the activation cache). SMOKE runs are refused.
+HF_REPO_ID = ""
+HF_PRIVATE = True
+INCLUDE_DSV = True                     # the DSV is tiny and is what the probes gate in notebooks 02/03
+
+if not HF_REPO_ID:
+    print("HF_REPO_ID is empty: skipping the Hub upload (artifacts stay on Drive).")
+elif SMOKE:
+    print("SMOKE run: not uploading (smoke artifacts are not results).")
+else:
+    from google.colab import userdata
+    from fairsteer_p0.hub import publish_to_hub
+    try:
+        hub_token = userdata.get("HF_WRITE_TOKEN")
+    except Exception:
+        hub_token = os.environ["HF_TOKEN"]
+    url = publish_to_hub(cfg, paths, HF_REPO_ID, hub_token, private=HF_PRIVATE, include_dsv=INCLUDE_DSV)
+    print("Uploaded:", url)
+'''))
+
+SHUTDOWN = code('''
+# @title Last cell: flush Drive and end the Colab session (stops GPU billing)
+# Only reached if every cell above succeeded: with "Run all", a failed cell stops the run before this one,
+# so the session stays alive for debugging. Set QUIT_WHEN_DONE = False to keep the session.
+QUIT_WHEN_DONE = True
+import time
+if QUIT_WHEN_DONE:
+    try:
+        from google.colab import drive, runtime
+    except ImportError:
+        print("Not running on Colab; nothing to shut down.")
+    else:
+        drive.flush_and_unmount()          # make sure every artifact is written to Drive first
+        print("Drive flushed. Releasing the runtime in 10 s ...")
+        time.sleep(10)
+        runtime.unassign()
+else:
+    print("QUIT_WHEN_DONE is False; session left running.")
+''')
+NB1.append(SHUTDOWN); NB2.append(SHUTDOWN); NB3.append(SHUTDOWN)
+
 for name, cells in (("01_BAD_DSV_Artifacts", NB1), ("02_DAS_Layer_Selection", NB2), ("03_DAS_Final_Evaluation", NB3)):
     nb = {"cells": cells, "metadata": {"accelerator": "GPU", "colab": {"provenance": [], "gpuType": "A100"},
           "kernelspec": {"display_name": "Python 3", "name": "python3"}, "language_info": {"name": "python"}},

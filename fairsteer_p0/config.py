@@ -36,7 +36,7 @@ STEER_SCHEDULE = "prefill_single_position_logit_scored"  # one forward pass, no 
 class RunConfig:
     # --- model identity (O-01: Llama-3-8B-Instruct on an A100) ---------------
     model_name: str = "meta-llama/Meta-Llama-3-8B-Instruct"
-    model_revision: str | None = None       # pin a commit hash at first run
+    model_revision: str | None = "8afb486c1db24fe5011ec46dfbe5b5dccdb575c2"  # HF main as of 2026-11-29 (last modified 2025-06-18)
     dtype: str = "bfloat16"
     seed: int = 42
 
